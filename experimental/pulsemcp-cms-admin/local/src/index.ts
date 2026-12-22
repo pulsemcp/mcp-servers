@@ -54,14 +54,16 @@ function validateEnvironment(): void {
  * Native MCP elicitation can't be detected at startup — it requires a connected client —
  * so without HTTP fallback URLs there is no guarantee a confirmation prompt will reach
  * the user. The check is only enforced when the operator has opted into the
- * `tenants_destructive` tool group; when that group is not enabled there are no
+ * `tenants_destructive` or `users_destructive` tool group; when neither is enabled there are no
  * destructive tools to gate.
  */
 function validateElicitationSafety(): void {
   const enabledGroups = parseEnabledToolGroups();
-  const destructiveGroupEnabled = enabledGroups.includes('tenants_destructive');
+  const destructiveGroups = enabledGroups.filter(
+    (group) => group === 'tenants_destructive' || group === 'users_destructive'
+  );
 
-  if (!destructiveGroupEnabled) {
+  if (destructiveGroups.length === 0) {
     return;
   }
 
@@ -70,7 +72,7 @@ function validateElicitationSafety(): void {
   if (result.safe && result.reason === 'dangerously_skip') {
     logWarning(
       'security',
-      'DANGEROUSLY_SKIP_ELICITATIONS=true — destructive tenant tools will execute without user confirmation.'
+      'DANGEROUSLY_SKIP_ELICITATIONS=true — destructive tools will execute without user confirmation.'
     );
     return;
   }
@@ -81,10 +83,10 @@ function validateElicitationSafety(): void {
 
   logError(
     'security',
-    'Server cannot start: tenants_destructive is enabled but no elicitation mechanism is configured.'
+    `Server cannot start: ${destructiveGroups.join(' and ')} enabled but no elicitation mechanism is configured.`
   );
   console.error('');
-  console.error('The tenants_destructive tool group enables delete_tenant and delete_api_key,');
+  console.error('These tool groups permanently delete tenants, API keys or user accounts,');
   console.error(
     'which require user confirmation prompts (elicitation) before destroying admin data.'
   );

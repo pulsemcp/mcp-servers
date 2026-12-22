@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [0.11.0] - 2026-12-22
+
+### Added
+
+- `list_waiting_listing_texts` and `submit_listing_text` tools, in a new opt-in `listing_texts` group. They let an agent write PulseMCP's own name and description for server listings, using `GET /api/listing_texts/waiting` and `POST /api/listing_texts/:server_id`.
+  - The group is not enabled by default. `TOOL_GROUPS=listing_texts` exposes exactly these two tools and nothing else, because the session using them reads text written by strangers.
+  - The publisher's text is returned between markers with a random id, as JSON-encoded values with angle brackets, line breaks and invisible characters escaped, so it cannot close its markers or pass for the rules. Values over 500 characters are cut.
+  - A 422 (the text breaks the rules) and a 409 (the publisher's text changed) are returned as ordinary results starting with `REJECTED (422)` or `OUTDATED (409)`, with what to do next. A 404 for a listing that is no longer open (for example, it became private) returns `SKIP (404)`.
+  - `needs_person: true` with a `reason` leaves a listing for a person and returns `LEFT FOR A PERSON`. An API that does not support it yet returns `NOT HANDED OVER (422)`.
+  - Name and description length limits come from the API's `rules`. `unchanged: true` is refused before sending when the waiting list shows the listing has no current text.
+- `list_users`, `get_user`, `disable_user` and `enable_user` tools, in a new opt-in `users` group, for accounts on pulsemcp.com. They use `GET /api/users`, `GET /api/users/:id` and `POST /api/users/:id/disable` and `/enable`, and need a Full Access key.
+  - The group is not enabled by default and has no `_readonly` variant, because the read tools return email addresses.
+  - `disable_user` ends the person's sessions and is reversible with `enable_user`. It reports success only when the API's answer shows the account as disabled. There is no tool to make someone an admin.
+- `delete_user` tool, in its own opt-in `users_destructive` group. It permanently deletes one account per call with `DELETE /api/users/:id`, only when the id and email address given belong to the same account, and returns the deleted id, `created_at` and `confirmed_at`. Like the tools in `tenants_destructive`, it asks for approval through MCP elicitation, and the server refuses to start with the group enabled unless the elicitation URLs are set or `DANGEROUSLY_SKIP_ELICITATIONS=true`.
+
 ## [0.10.6] - 2026-06-30
 
 ### Fixed

@@ -17,6 +17,11 @@ import type {
   GithubRepositoryClassification,
   Secret,
   SecretWithLink,
+  ListingTextsWaitingResponse,
+  SubmitListingTextResult,
+  DeletedUserAccount,
+  UserAccount,
+  UserAccountsResponse,
 } from '../types.js';
 
 interface MockData {
@@ -43,6 +48,9 @@ interface MockData {
   secretsBySlug?: Record<string, Secret>;
   createSecretResponse?: Secret;
   linkSecretToServerResponse?: SecretWithLink;
+  // Listing text mock data
+  listingTextsWaitingResponse?: ListingTextsWaitingResponse;
+  submitListingTextResult?: SubmitListingTextResult;
   errors?: {
     getPosts?: Error;
     getPost?: Error;
@@ -1432,5 +1440,60 @@ export function createMockPulseMCPAdminClient(mockData: MockData): IPulseMCPAdmi
         },
       };
     },
+
+    // Listing text methods
+    async getListingTextsWaiting(): Promise<ListingTextsWaitingResponse> {
+      return (
+        mockData.listingTextsWaitingResponse ?? {
+          total: 0,
+          rules: { name_max: 60, description_max: 100, format: 'Mock rules' },
+          data: [],
+        }
+      );
+    },
+
+    async submitListingText(params): Promise<SubmitListingTextResult> {
+      return (
+        mockData.submitListingTextResult ?? {
+          outcome: 'accepted',
+          slug: 'mock-listing',
+          status: 'live',
+          name: params.name ?? 'Mock Listing',
+          description: params.description ?? 'Does mock things.',
+        }
+      );
+    },
+
+    // User account methods
+    async getUserAccounts(): Promise<UserAccountsResponse> {
+      return { data: [mockUserAccount(1, false)], meta: { total_count: 1, has_next: false } };
+    },
+
+    async getUserAccount(id): Promise<UserAccount> {
+      return mockUserAccount(id, false);
+    },
+
+    async setUserAccountDisabled(id, disabled): Promise<UserAccount> {
+      return mockUserAccount(id, disabled);
+    },
+
+    async deleteUserAccount(id): Promise<DeletedUserAccount> {
+      const { created_at, confirmed_at } = mockUserAccount(id, false);
+      return { id, created_at, confirmed_at };
+    },
+  };
+}
+
+function mockUserAccount(id: number, disabled: boolean): UserAccount {
+  return {
+    id,
+    email: `user${id}@example.com`,
+    admin: false,
+    confirmed_at: '2026-01-01T00:00:00Z',
+    created_at: '2026-01-01T00:00:00Z',
+    disabled_at: disabled ? '2026-01-02T00:00:00Z' : null,
+    last_sign_in_at: null,
+    sign_in_count: 0,
+    status: disabled ? 'disabled' : 'active',
   };
 }

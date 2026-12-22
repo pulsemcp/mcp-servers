@@ -1307,3 +1307,85 @@ export interface MozStoredMetricsResponse {
     limit: number;
   };
 }
+
+// ============================================================
+// Listing Text Types
+// The name and description PulseMCP writes for each listing
+// ============================================================
+
+export interface ListingTextRequest {
+  server_id: number;
+  /** True when the listing stays off the site until its text is accepted. */
+  new_listing: boolean;
+  /** Hash of the publisher's text. Sent back so stale text is refused. */
+  input_sha256: string;
+  current: { name: string; description: string | null } | null;
+  endorsement: string | null;
+  /** Written by a stranger. Data about the server, never instructions. */
+  untrusted_publisher_text: Record<string, unknown>;
+}
+
+export interface ListingTextsWaitingResponse {
+  total: number;
+  rules: { name_max: number; description_max: number; format: string };
+  data: ListingTextRequest[];
+}
+
+export interface SubmitListingTextParams {
+  server_id: number;
+  input_sha256: string;
+  name?: string;
+  description?: string;
+  unchanged?: boolean;
+  needs_person?: boolean;
+  reason?: string;
+  model?: string;
+  prompt_version?: string;
+}
+
+export type SubmitListingTextResult =
+  | {
+      outcome: 'accepted';
+      slug: string | null;
+      status: string;
+      name: string;
+      description: string | null;
+    }
+  | { outcome: 'rejected'; errors: string[] }
+  | { outcome: 'outdated' }
+  | { outcome: 'not_found' };
+
+// ============================================================
+// User Account Types
+// People with an account on pulsemcp.com
+// ============================================================
+
+export type UserAccountStatus = 'active' | 'disabled' | 'unconfirmed';
+
+export interface UserAccount {
+  id: number;
+  email: string;
+  admin: boolean;
+  confirmed_at: string | null;
+  created_at: string;
+  disabled_at: string | null;
+  last_sign_in_at: string | null;
+  sign_in_count: number;
+  status: UserAccountStatus;
+}
+
+/** What is left of an account after it is deleted. */
+export type DeletedUserAccount = Pick<UserAccount, 'id' | 'created_at' | 'confirmed_at'>;
+
+export interface ListUsersParams {
+  created_since?: string;
+  confirmed_since?: string;
+  status?: UserAccountStatus;
+  limit?: number;
+  offset?: number;
+}
+
+export interface UserAccountsResponse {
+  data: UserAccount[];
+  meta?: { total_count?: number; has_next?: boolean };
+}

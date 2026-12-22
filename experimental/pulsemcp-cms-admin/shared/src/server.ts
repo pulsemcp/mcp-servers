@@ -69,6 +69,15 @@ import type {
   ProctorRunsResponse,
   GetProctorRunsParams,
   ProctorMetadataResponse,
+  // Listing text types
+  ListingTextsWaitingResponse,
+  SubmitListingTextParams,
+  SubmitListingTextResult,
+  // User account types
+  DeletedUserAccount,
+  ListUsersParams,
+  UserAccount,
+  UserAccountsResponse,
   // Discovered URL types
   DiscoveredUrlsResponse,
   MarkDiscoveredUrlProcessedParams,
@@ -161,6 +170,16 @@ import { runExamForMirror } from './pulsemcp-admin-client/lib/run-exam-for-mirro
 import { saveResultsForMirror } from './pulsemcp-admin-client/lib/save-results-for-mirror.js';
 import { getProctorRuns } from './pulsemcp-admin-client/lib/get-proctor-runs.js';
 import { getProctorMetadata } from './pulsemcp-admin-client/lib/get-proctor-metadata.js';
+import {
+  getListingTextsWaiting,
+  submitListingText,
+} from './pulsemcp-admin-client/lib/listing-texts.js';
+import {
+  deleteUserAccount,
+  getUserAccount,
+  getUserAccounts,
+  setUserAccountDisabled,
+} from './pulsemcp-admin-client/lib/user-accounts.js';
 import { getDiscoveredUrls } from './pulsemcp-admin-client/lib/get-discovered-urls.js';
 import { markDiscoveredUrlProcessed } from './pulsemcp-admin-client/lib/mark-discovered-url-processed.js';
 import { getDiscoveredUrlStats } from './pulsemcp-admin-client/lib/get-discovered-url-stats.js';
@@ -467,6 +486,20 @@ export interface IPulseMCPAdminClient {
   ): Promise<MarkDiscoveredUrlProcessedResponse>;
 
   getDiscoveredUrlStats(): Promise<DiscoveredUrlStats>;
+
+  // Listing text methods
+  getListingTextsWaiting(params?: { limit?: number }): Promise<ListingTextsWaitingResponse>;
+
+  submitListingText(params: SubmitListingTextParams): Promise<SubmitListingTextResult>;
+
+  // User account methods
+  getUserAccounts(params?: ListUsersParams): Promise<UserAccountsResponse>;
+
+  getUserAccount(id: number): Promise<UserAccount>;
+
+  setUserAccountDisabled(id: number, disabled: boolean): Promise<UserAccount>;
+
+  deleteUserAccount(id: number): Promise<DeletedUserAccount>;
 
   // MOZ REST API methods
   getMozMetrics(params: {
@@ -955,6 +988,32 @@ export class PulseMCPAdminClient implements IPulseMCPAdminClient {
 
   async getDiscoveredUrlStats(): Promise<DiscoveredUrlStats> {
     return getDiscoveredUrlStats(this.apiKey, this.baseUrl);
+  }
+
+  // Listing text methods
+  async getListingTextsWaiting(params?: { limit?: number }): Promise<ListingTextsWaitingResponse> {
+    return getListingTextsWaiting(this.apiKey, this.baseUrl, params);
+  }
+
+  async submitListingText(params: SubmitListingTextParams): Promise<SubmitListingTextResult> {
+    return submitListingText(this.apiKey, this.baseUrl, params);
+  }
+
+  // User account methods
+  async getUserAccounts(params?: ListUsersParams): Promise<UserAccountsResponse> {
+    return getUserAccounts(this.apiKey, this.baseUrl, params);
+  }
+
+  async getUserAccount(id: number): Promise<UserAccount> {
+    return getUserAccount(this.apiKey, this.baseUrl, id);
+  }
+
+  async setUserAccountDisabled(id: number, disabled: boolean): Promise<UserAccount> {
+    return setUserAccountDisabled(this.apiKey, this.baseUrl, id, disabled);
+  }
+
+  async deleteUserAccount(id: number): Promise<DeletedUserAccount> {
+    return deleteUserAccount(this.apiKey, this.baseUrl, id);
   }
 
   // MOZ REST API methods

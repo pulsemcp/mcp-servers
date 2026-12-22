@@ -86,6 +86,15 @@ import { getDiscoveredUrlStats } from './tools/get-discovered-url-stats.js';
 import { getMozMetrics } from './tools/get-moz-metrics.js';
 import { getMozBacklinks } from './tools/get-moz-backlinks.js';
 import { getMozStoredMetrics } from './tools/get-moz-stored-metrics.js';
+// Listing text tools
+import { listWaitingListingTexts } from './tools/list-waiting-listing-texts.js';
+import { submitListingText } from './tools/submit-listing-text.js';
+// User account tools
+import { listUsers } from './tools/list-users.js';
+import { getUser } from './tools/get-user.js';
+import { disableUser } from './tools/disable-user.js';
+import { enableUser } from './tools/enable-user.js';
+import { deleteUser } from './tools/delete-user.js';
 
 /**
  * Tool group definitions - groups of related tools that can be enabled/disabled together
@@ -116,6 +125,9 @@ import { getMozStoredMetrics } from './tools/get-moz-stored-metrics.js';
  * - discovered_urls / discovered_urls_readonly: Discovered URL management tools for processing URLs into MCP implementations
  * - moz / moz_readonly: MOZ SEO metrics tools (live URL metrics, backlinks, stored historical data)
  * - notifications: Notification email tools (send_impl_posted_notif). Separated from server_directory so notification capability can be granted independently.
+ * - listing_texts: Fetch listings waiting for a name and description, and submit the text. NOT enabled by default — operators must opt in via TOOL_GROUPS. list_waiting_listing_texts returns text written by strangers, so this group is meant to be the ONLY one enabled on its connection, and its tools must not be added to any other group.
+ * - users: People's accounts on pulsemcp.com (list_users, get_user, disable_user, enable_user). NOT enabled by default — operators must opt in via TOOL_GROUPS. Has no _readonly variant on purpose: the read tools return email addresses, and all four need a Full Access key.
+ * - users_destructive: delete_user, which permanently deletes an account. NOT enabled by default — operators must opt in via TOOL_GROUPS. Separate from `users` so a connection can disable accounts without being able to delete them. Requires MCP elicitation user approval before execution.
  */
 export type ToolGroup =
   | 'newsletter'
@@ -146,7 +158,10 @@ export type ToolGroup =
   | 'discovered_urls_readonly'
   | 'moz'
   | 'moz_readonly'
-  | 'notifications';
+  | 'notifications'
+  | 'listing_texts'
+  | 'users'
+  | 'users_destructive';
 
 /** Base groups without _readonly suffix */
 type BaseToolGroup =
@@ -165,7 +180,10 @@ type BaseToolGroup =
   | 'proctor'
   | 'discovered_urls'
   | 'moz'
-  | 'notifications';
+  | 'notifications'
+  | 'listing_texts'
+  | 'users'
+  | 'users_destructive';
 
 interface Tool {
   name: string;
@@ -411,6 +429,19 @@ const ALL_TOOLS: ToolDefinition[] = [
   { factory: getMozMetrics, groups: ['moz'], isWriteOperation: false },
   { factory: getMozBacklinks, groups: ['moz'], isWriteOperation: false },
   { factory: getMozStoredMetrics, groups: ['moz'], isWriteOperation: false },
+  // Listing text tools — opt-in only, NOT in BASE_TOOL_GROUPS. They return text
+  // written by strangers, so a session holding other admin tools should not get
+  // them by default, and a session running them should hold nothing else.
+  { factory: listWaitingListingTexts, groups: ['listing_texts'], isWriteOperation: false },
+  { factory: submitListingText, groups: ['listing_texts'], isWriteOperation: true },
+  // User account tools — opt-in only, NOT in BASE_TOOL_GROUPS, and with no
+  // `users_readonly` group: the read tools return people's email addresses.
+  { factory: listUsers, groups: ['users'], isWriteOperation: false },
+  { factory: getUser, groups: ['users'], isWriteOperation: false },
+  { factory: disableUser, groups: ['users'], isWriteOperation: true },
+  { factory: enableUser, groups: ['users'], isWriteOperation: true },
+  // Irreversible, so in its own opt-in group and gated by elicitation, like tenants_destructive.
+  { factory: deleteUser, groups: ['users_destructive'], isWriteOperation: true },
 ];
 
 /**
@@ -446,6 +477,9 @@ const VALID_TOOL_GROUPS: ToolGroup[] = [
   'moz',
   'moz_readonly',
   'notifications',
+  'listing_texts',
+  'users',
+  'users_destructive',
 ];
 
 /**
@@ -567,6 +601,9 @@ function shouldIncludeTool(toolDef: ToolDefinition, enabledGroups: ToolGroup[]):
  * - moz: MOZ SEO metrics tools - live URL metrics, backlinks, and stored historical data (all read-only)
  * - moz_readonly: MOZ tools (read only - same as moz since all tools are read-only)
  * - notifications: Notification email tools - send_impl_posted_notif (write-only, no readonly variant)
+ * - listing_texts: Listing name and description writing - list_waiting_listing_texts and submit_listing_text (no readonly variant). NOT enabled by default; enable it alone, because it returns text written by strangers.
+ * - users: User account tools - list_users, get_user, disable_user and enable_user (no readonly variant, because the read tools return email addresses). NOT enabled by default.
+ * - users_destructive: delete_user, which permanently deletes an account. NOT enabled by default. Requires MCP elicitation user approval before execution.
  *
  * @param clientFactory - Factory function that creates client instances
  * @param enabledGroups - Optional comma-separated list of enabled tool groups (overrides env var)

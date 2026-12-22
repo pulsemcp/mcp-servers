@@ -8,15 +8,15 @@ import { readElicitationConfig, type ElicitationConfig } from '@pulsemcp/mcp-eli
  * 2. DANGEROUSLY_SKIP_ELICITATIONS override (must be explicitly "true" to bypass all elicitation)
  * 3. Per-action override: PULSEMCP_CMS_ADMIN_ELICITATION_DESTRUCTIVE
  *
- * Destructive elicitation gates the `tenants_destructive` tool group only
- * (delete_tenant, delete_api_key, revoke_api_key). All other write tools in
+ * Destructive elicitation gates the `tenants_destructive` (delete_tenant,
+ * delete_api_key, revoke_api_key) and `users_destructive` (delete_user) tool groups only. All other write tools in
  * the server are not gated by elicitation.
  */
 
 export interface CmsAdminElicitationConfig {
   /** Base elicitation config from the shared library */
   base: ElicitationConfig;
-  /** Whether to elicit confirmation for destructive operations (delete_tenant, delete_api_key, revoke_api_key) */
+  /** Whether to elicit confirmation for destructive operations (delete_tenant, delete_api_key, revoke_api_key, delete_user) */
   destructiveElicitationEnabled: boolean;
 }
 
