@@ -16,7 +16,6 @@ on:
       - 'Pulse Fetch MCP Server CI'
       - 'Slack MCP Server CI'
       - 'Twist MCP Server CI'
-      - 'Zoom MCP Server CI'
     types: [completed]
     branches:
       - main
