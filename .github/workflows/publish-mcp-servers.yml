@@ -10,7 +10,7 @@ name: Publish Updated MCP Servers
 # Three jobs:
 #   detect  - finds the candidates and waits for their CI checks
 #   build   - one job per server: installs, builds and packs it into a tarball
-#   publish - uploads those tarballs to npm and creates the GitHub releases.
+#   publish - uploads the packed files to npm and creates the GitHub releases.
 #             It installs nothing and runs no package scripts.
 
 on:
@@ -404,7 +404,8 @@ jobs:
           name: npm-package-${{ strategy.job-index }}
           path: ${{ runner.temp }}/package/package.tgz
           if-no-files-found: error
-          retention-days: 7
+          # As long as a run can be re-run.
+          retention-days: 30
 
   publish:
     name: Publish
@@ -480,16 +481,15 @@ jobs:
                   exit 1
                 fi
 
-                PACKED=$(tar -xzOf "$TARBALL" package/package.json | node -p '
-                  const p = JSON.parse(require("fs").readFileSync(0, "utf8"));
-                  p.name + "@" + p.version;
-                ')
-                if [ "$PACKED" != "$PACKAGE_NAME@$PACKAGE_VERSION" ]; then
-                  echo "❌ The tarball contains $PACKED, expected $PACKAGE_NAME@$PACKAGE_VERSION"
-                  exit 1
-                fi
+                # Only the built files come from the tarball. Name, version and npm
+                # settings come from this checkout.
+                PACKAGE_DIR="$RUNNER_TEMP/extracted/$INDEX"
+                mkdir -p "$PACKAGE_DIR"
+                tar -xzf "$TARBALL" -C "$PACKAGE_DIR" --strip-components=1 --no-same-owner
+                rm -rf "$PACKAGE_DIR/package.json"
+                cp package.json "$PACKAGE_DIR/package.json"
 
-                if ! npm publish "$TARBALL" --access public --ignore-scripts; then
+                if ! npm publish "$PACKAGE_DIR" --access public --ignore-scripts; then
                   echo "❌ npm publish failed for $PACKAGE_NAME@$PACKAGE_VERSION"
                   exit 1
                 fi
