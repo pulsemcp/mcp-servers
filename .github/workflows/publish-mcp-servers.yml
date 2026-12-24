@@ -6,6 +6,12 @@ name: Publish Updated MCP Servers
 # This makes publishing idempotent and self-healing for bundled merges:
 # a missed publish can be retried by re-running the workflow (workflow_dispatch)
 # without any source changes.
+#
+# Three jobs:
+#   detect  - finds the candidates and waits for their CI checks
+#   build   - one job per server: installs, builds and packs it into a tarball
+#   publish - uploads the packed files to npm and creates the GitHub releases.
+#             It installs nothing and runs no package scripts.
 
 on:
   push:
@@ -14,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: 'Detect candidates and CI status, but do not publish to npm or create GitHub releases'
+        description: 'Detect candidates, check CI status and build the packages, but do not publish to npm or create GitHub releases'
         type: boolean
         default: false
 
@@ -26,15 +32,19 @@ concurrency:
   group: publish-mcp-servers
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
-  detect-and-publish:
-    name: Detect & Publish
+  detect:
+    name: Detect
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 60
     permissions:
-      contents: write
-      packages: write
+      contents: read
       checks: read
+    outputs:
+      ready: ${{ steps.gate.outputs.ready || '[]' }}
 
     # Note: don't reference `runner.*` or `inputs.*` here. `runner` is disallowed in
     # jobs.<id>.env, and `inputs` is undefined on push triggers — both surface as
@@ -46,21 +56,19 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Export temp file paths
         run: |
           echo "CANDIDATES_FILE=$RUNNER_TEMP/candidates.json" >> "$GITHUB_ENV"
-          echo "READY_FILE=$RUNNER_TEMP/ready.json" >> "$GITHUB_ENV"
           echo "SKIPPED_FILE=$RUNNER_TEMP/skipped.json" >> "$GITHUB_ENV"
-          echo "PUBLISHED_FILE=$RUNNER_TEMP/published.json" >> "$GITHUB_ENV"
-          echo "FAILED_FILE=$RUNNER_TEMP/failed.json" >> "$GITHUB_ENV"
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: '.nvmrc'
-          registry-url: 'https://registry.npmjs.org'
 
       - name: Sweep for unpublished versions
         id: sweep
@@ -177,8 +185,9 @@ jobs:
           echo "count=$COUNT" >> $GITHUB_OUTPUT
 
       - name: Per-server CI gate
+        id: gate
         if: steps.sweep.outputs.count != '0'
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
           PER_SERVER_BUDGET_MS: '900000' # 15 minutes
         with:
@@ -186,7 +195,6 @@ jobs:
             const fs = require('fs');
 
             const candidatesFile = process.env.CANDIDATES_FILE;
-            const readyFile = process.env.READY_FILE;
             const skippedFile = process.env.SKIPPED_FILE;
             const budgetMs = parseInt(process.env.PER_SERVER_BUDGET_MS, 10);
             const pollIntervalMs = 10 * 1000;
@@ -279,48 +287,181 @@ jobs:
               console.log(`  - ${s.name}@${s.version}: ${s.reason}`);
             }
 
-            fs.writeFileSync(readyFile, JSON.stringify(ready));
+            core.setOutput(
+              'ready',
+              JSON.stringify(
+                ready.map(({ name, version, localDir }) => ({ name, version, localDir }))
+              )
+            );
             fs.writeFileSync(skippedFile, JSON.stringify(skipped));
+
+      - name: Write summary
+        if: always()
+        run: |
+          set +e
+
+          {
+            echo "## Publishing Sweep Summary"
+            echo ""
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "🧪 **Dry run** — no npm publishes or GitHub releases were created."
+              echo ""
+            fi
+          } >> $GITHUB_STEP_SUMMARY
+
+          if [ -f "$CANDIDATES_FILE" ]; then
+            COUNT=$(node -p "JSON.parse(require('fs').readFileSync(process.env.CANDIDATES_FILE,'utf8')).length")
+            echo "**Candidates detected:** $COUNT" >> $GITHUB_STEP_SUMMARY
+            if [ "$COUNT" != "0" ]; then
+              echo "" >> $GITHUB_STEP_SUMMARY
+              node -e '
+                const arr = JSON.parse(require("fs").readFileSync(process.env.CANDIDATES_FILE,"utf8"));
+                for (const c of arr) console.log(`- ${c.name}@${c.version} (was ${c.published || "unpublished"})`);
+              ' >> $GITHUB_STEP_SUMMARY
+            fi
+          else
+            echo "**Candidates detected:** 0" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          if [ -f "$SKIPPED_FILE" ]; then
+            COUNT=$(node -p "JSON.parse(require('fs').readFileSync(process.env.SKIPPED_FILE,'utf8')).length")
+            if [ "$COUNT" != "0" ]; then
+              {
+                echo ""
+                echo "### ⏭ Skipped (CI gate not green; will retry on next sweep)"
+                node -e '
+                  const arr = JSON.parse(require("fs").readFileSync(process.env.SKIPPED_FILE,"utf8"));
+                  for (const c of arr) console.log(`- ${c.name}@${c.version} — ${c.reason}`);
+                '
+              } >> $GITHUB_STEP_SUMMARY
+            fi
+          fi
+
+  build:
+    name: Build ${{ matrix.server.name }}
+    needs: detect
+    if: needs.detect.outputs.ready != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        server: ${{ fromJSON(needs.detect.outputs.ready) }}
+    env:
+      PACKAGE_NAME: ${{ matrix.server.name }}
+      PACKAGE_VERSION: ${{ matrix.server.version }}
+      LOCAL_DIR: ${{ matrix.server.localDir }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Build and pack
+        id: pack
+        env:
+          NODE_OPTIONS: '--max-old-space-size=8192'
+        run: |
+          set -euo pipefail
+
+          # The publish job only makes sure the GitHub release exists in this case.
+          if npm view "$PACKAGE_NAME@$PACKAGE_VERSION" version >/dev/null 2>&1; then
+            echo "$PACKAGE_NAME@$PACKAGE_VERSION is already on npm; nothing to build"
+            exit 0
+          fi
+
+          cd "$LOCAL_DIR"
+
+          echo "Installing dependencies..."
+          if npm run --silent ci:install 2>/dev/null; then
+            echo "Dependencies installed via ci:install"
+          else
+            echo "No ci:install script in local/; falling back to npm install"
+            npm install
+          fi
+
+          # `npm publish` runs prepublishOnly, `npm pack` does not.
+          npm run --if-present prepublishOnly
+
+          mkdir -p "$RUNNER_TEMP/package"
+          npm pack --pack-destination "$RUNNER_TEMP/package"
+          mv "$RUNNER_TEMP"/package/*.tgz "$RUNNER_TEMP/package/package.tgz"
+          echo "packed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload package
+        if: steps.pack.outputs.packed == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          # The publish job finds the tarball by the server's position in the list.
+          name: npm-package-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/package/package.tgz
+          if-no-files-found: error
+          # As long as a run can be re-run.
+          retention-days: 30
+
+  publish:
+    name: Publish
+    needs: [detect, build]
+    # Also runs when some builds failed: the other servers are still published.
+    if: >-
+      !cancelled() && needs.detect.result == 'success' &&
+      needs.detect.outputs.ready != '[]' && github.event.inputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: write
+
+    steps:
+      # Needed for the changelogs and .nvmrc only.
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Export temp file paths
+        run: |
+          echo "PACKAGES_DIR=$RUNNER_TEMP/packages" >> "$GITHUB_ENV"
+          echo "PUBLISHED_FILE=$RUNNER_TEMP/published.json" >> "$GITHUB_ENV"
+          echo "FAILED_FILE=$RUNNER_TEMP/failed.json" >> "$GITHUB_ENV"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: '.nvmrc'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Download packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: npm-package-*
+          path: ${{ runner.temp }}/packages
 
       - name: Publish ready servers
         id: publish
-        if: steps.sweep.outputs.count != '0'
         env:
+          READY: ${{ needs.detect.outputs.ready }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NODE_OPTIONS: '--max-old-space-size=8192'
         run: |
           set +e
           echo "[]" > "$PUBLISHED_FILE"
           echo "[]" > "$FAILED_FILE"
 
-          if [ ! -f "$READY_FILE" ]; then
-            echo "No ready file (gate step did not run)"
-            exit 0
-          fi
-
-          if [ "$DRY_RUN" = "true" ]; then
-            echo "🧪 Dry run: would publish the following servers (no npm publish, no GitHub release):"
-            node -e '
-              const arr = JSON.parse(require("fs").readFileSync(process.env.READY_FILE, "utf8"));
-              for (const s of arr) console.log(`  - ${s.name}@${s.version} (${s.localDir})`);
-            '
-            exit 0
-          fi
-
           READY_TSV=$(node -e '
-            const arr = JSON.parse(require("fs").readFileSync(process.env.READY_FILE, "utf8"));
-            for (const s of arr) {
-              console.log([s.name, s.version, s.localDir].join("\t"));
-            }
+            JSON.parse(process.env.READY).forEach((s, i) => {
+              console.log([s.name, s.version, s.localDir, i].join("\t"));
+            });
           ')
 
-          if [ -z "$READY_TSV" ]; then
-            echo "No servers ready to publish"
-            exit 0
-          fi
-
-          while IFS=$'\t' read -r PACKAGE_NAME PACKAGE_VERSION LOCAL_DIR; do
+          while IFS=$'\t' read -r PACKAGE_NAME PACKAGE_VERSION LOCAL_DIR INDEX; do
             [ -z "$PACKAGE_NAME" ] && continue
             echo ""
             echo "=== Publishing $PACKAGE_NAME@$PACKAGE_VERSION (from $LOCAL_DIR) ==="
@@ -329,19 +470,32 @@ jobs:
               set -e
               cd "$LOCAL_DIR"
 
-              echo "Installing dependencies..."
-              if npm run --silent ci:install 2>/dev/null; then
-                echo "Dependencies installed via ci:install"
-              else
-                echo "No ci:install script in local/; falling back to npm install"
-                npm install
-              fi
+              TARBALL="$PACKAGES_DIR/npm-package-$INDEX/package.tgz"
 
               # Idempotency: if version already exists on npm, skip publish but still ensure the GitHub release exists.
               if npm view "$PACKAGE_NAME@$PACKAGE_VERSION" version >/dev/null 2>&1; then
                 echo "Version $PACKAGE_VERSION already on npm; will only ensure GitHub release exists"
               else
-                if ! npm publish --access public; then
+                if [ ! -f "$TARBALL" ]; then
+                  echo "❌ No package was built for $PACKAGE_NAME@$PACKAGE_VERSION"
+                  exit 1
+                fi
+
+                # Only the built files come from the tarball. Name, version and npm
+                # settings come from this checkout.
+                PACKAGE_DIR="$RUNNER_TEMP/extracted/$INDEX"
+                mkdir -p "$PACKAGE_DIR"
+                # No --strip-components: it would allow paths outside PACKAGE_DIR.
+                tar -xzf "$TARBALL" -C "$PACKAGE_DIR" --no-same-owner
+                if [ -n "$(find "$PACKAGE_DIR" ! -type f ! -type d -print -quit)" ]; then
+                  echo "❌ The tarball for $PACKAGE_NAME@$PACKAGE_VERSION contains links or special files"
+                  exit 1
+                fi
+                PACKAGE_DIR="$PACKAGE_DIR/package"
+                rm -rf "$PACKAGE_DIR/package.json"
+                cp package.json "$PACKAGE_DIR/package.json"
+
+                if ! npm publish "$PACKAGE_DIR" --access public --ignore-scripts; then
                   echo "❌ npm publish failed for $PACKAGE_NAME@$PACKAGE_VERSION"
                   exit 1
                 fi
@@ -435,29 +589,6 @@ jobs:
         run: |
           set +e
 
-          {
-            echo "## Publishing Sweep Summary"
-            echo ""
-            if [ "$DRY_RUN" = "true" ]; then
-              echo "🧪 **Dry run** — no npm publishes or GitHub releases were created."
-              echo ""
-            fi
-          } >> $GITHUB_STEP_SUMMARY
-
-          if [ -f "$CANDIDATES_FILE" ]; then
-            COUNT=$(node -p "JSON.parse(require('fs').readFileSync(process.env.CANDIDATES_FILE,'utf8')).length")
-            echo "**Candidates detected:** $COUNT" >> $GITHUB_STEP_SUMMARY
-            if [ "$COUNT" != "0" ]; then
-              echo "" >> $GITHUB_STEP_SUMMARY
-              node -e '
-                const arr = JSON.parse(require("fs").readFileSync(process.env.CANDIDATES_FILE,"utf8"));
-                for (const c of arr) console.log(`- ${c.name}@${c.version} (was ${c.published || "unpublished"})`);
-              ' >> $GITHUB_STEP_SUMMARY
-            fi
-          else
-            echo "**Candidates detected:** 0" >> $GITHUB_STEP_SUMMARY
-          fi
-
           if [ -f "$PUBLISHED_FILE" ]; then
             COUNT=$(node -p "JSON.parse(require('fs').readFileSync(process.env.PUBLISHED_FILE,'utf8')).length")
             if [ "$COUNT" != "0" ]; then
@@ -467,20 +598,6 @@ jobs:
                 node -e '
                   const arr = JSON.parse(require("fs").readFileSync(process.env.PUBLISHED_FILE,"utf8"));
                   for (const c of arr) console.log(`- ${c.name}@${c.version}`);
-                '
-              } >> $GITHUB_STEP_SUMMARY
-            fi
-          fi
-
-          if [ -f "$SKIPPED_FILE" ]; then
-            COUNT=$(node -p "JSON.parse(require('fs').readFileSync(process.env.SKIPPED_FILE,'utf8')).length")
-            if [ "$COUNT" != "0" ]; then
-              {
-                echo ""
-                echo "### ⏭ Skipped (CI gate not green; will retry on next sweep)"
-                node -e '
-                  const arr = JSON.parse(require("fs").readFileSync(process.env.SKIPPED_FILE,"utf8"));
-                  for (const c of arr) console.log(`- ${c.name}@${c.version} — ${c.reason}`);
                 '
               } >> $GITHUB_STEP_SUMMARY
             fi
