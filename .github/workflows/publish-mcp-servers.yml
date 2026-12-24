@@ -485,7 +485,13 @@ jobs:
                 # settings come from this checkout.
                 PACKAGE_DIR="$RUNNER_TEMP/extracted/$INDEX"
                 mkdir -p "$PACKAGE_DIR"
-                tar -xzf "$TARBALL" -C "$PACKAGE_DIR" --strip-components=1 --no-same-owner
+                # No --strip-components: it would allow paths outside PACKAGE_DIR.
+                tar -xzf "$TARBALL" -C "$PACKAGE_DIR" --no-same-owner
+                if [ -n "$(find "$PACKAGE_DIR" ! -type f ! -type d -print -quit)" ]; then
+                  echo "❌ The tarball for $PACKAGE_NAME@$PACKAGE_VERSION contains links or special files"
+                  exit 1
+                fi
+                PACKAGE_DIR="$PACKAGE_DIR/package"
                 rm -rf "$PACKAGE_DIR/package.json"
                 cp package.json "$PACKAGE_DIR/package.json"
 
