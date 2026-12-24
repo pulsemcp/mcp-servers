@@ -111,9 +111,9 @@ When your PR is merged to `main`, the "Publish Updated MCP Servers" GitHub Actio
 
 1. Detect which servers have version bumps
 2. For each updated server:
-   - Run the build process
-   - Run all tests
-   - **Publish to npm with public access** (DO NOT do this locally!)
+   - Wait for its CI checks to pass
+   - Build and pack it in a job of its own
+   - **Publish that package to npm with public access** in a separate job, which runs no package scripts (DO NOT do this locally!)
    - Update GitHub releases
 
 **Remember**: You should NEVER run `npm publish` locally. The CI/CD pipeline handles all npm publishing automatically.
